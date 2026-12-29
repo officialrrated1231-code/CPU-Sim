@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NAND-8 computer</title>
+<meta name="claude:search" content="A simulated 8-bit computer whose arithmetic is built from NAND gates. Write assembly, run or step it forward and backward, set breakpoints, and watch registers, memory and a 16 by 16 pixel screen change. A gate bench shows the adder working bit by bit. Looks like a blue circuit board with red LEDs. Also a CPU simulator, assembler or logic gate explorer.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-title" content="NAND-8">
+<meta name="theme-color" content="#123f9c">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=B612+Mono:wght@400;700&family=B612:wght@400;700&display=swap">
+<style>
+:root{--board:#123f9c;--deep:#0b2a6e;--chip:#0a1733;--silk:#fff;--soft:#c9d8ff;--gold:#e8c878;--led:#ff4b3e;--off:#3a2140;--line:#4a72cc}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;color-scheme:dark;background:var(--board);color:var(--silk);font:16px/1.5 B612,Verdana,sans-serif;overflow-x:clip}
+h1,h2,p{margin:0}h1{font-size:clamp(32px,6vw,46px);line-height:1.05}h2{font-size:24px;line-height:1.15}
+code,pre,textarea,.m{font-family:"B612 Mono",ui-monospace,monospace}
+button,select,textarea,input{font:inherit;color:inherit}
+button,select{min-height:44px;border-radius:6px;border:1px solid var(--line);background:var(--deep);padding:0 14px;cursor:pointer}
+button.go{background:var(--led);border-color:var(--led);color:#1d0300;font-weight:700}
+button:disabled{opacity:.45}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.band{padding:28px max(4vw,16px)}.in{max-width:1180px;margin:auto}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.soft{color:var(--soft)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.mach{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;margin-top:18px;align-items:start}
+.crt{background:var(--chip);border:2px solid var(--gold);border-radius:12px;padding:4%}
+#scr{display:block;width:100%;aspect-ratio:1;image-rendering:pixelated}
+.reg{display:grid;grid-template-columns:34px minmax(0,1fr) 42px;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.reg b{font-size:18px}.reg .m{text-align:right}
+.leds{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;max-width:260px}
+.leds i{aspect-ratio:1;border-radius:50%;background:var(--off);border:1px solid #0005}
+.leds i.on{background:var(--led)}
+.now{background:var(--chip);border-radius:8px;padding:10px 14px;margin-top:14px;min-height:76px}
+.now .m{font-size:18px;font-weight:700}
+.ctl{margin-top:14px}.ctl label{display:flex;gap:10px;align-items:center;flex:1 1 230px}
+input[type=range]{flex:1;accent-color:var(--led);height:44px}
+#tape{min-height:26px;overflow-wrap:break-word}
+@media(max-width:620px){.mach{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:12px}.reg{grid-template-columns:24px minmax(0,1fr) 32px;gap:6px;padding:4px 0}.leds{gap:2px}.reg b{font-size:15px}.reg .m{font-size:14px}}
+</style>
+<section class="band"><div class="in">
+<h1>NAND-8 computer</h1>
+<p class="soft" style="margin-top:6px">An 8-bit machine with 256 bytes of memory. All its arithmetic goes through simulated NAND gates.</p>
+<div class="mach">
+<div><div class="crt"><canvas id="scr" width="16" height="16" role="img" aria-label="16 by 16 pixel screen"></canvas></div></div>
+<div id="regs"></div>
+</div>
+<div class="now"><div class="m" id="ins"></div><div class="soft" id="why"></div></div>
+<div class="row ctl">
+<button class="go" id="run">Run</button><button id="back">Step back</button><button id="step">Step</button><button id="reset">Reset</button>
+<label for="spd"><span id="spdl" style="width:8.5em"></span><input type="range" id="spd" min="0" max="40" value="18"></label>
+</div>
+<p style="margin-top:12px"><strong>Output</strong> <span id="tape" class="m"></span></p>
+<p class="soft"><span id="cnt"></span></p>
+</div></section>
+
+<style>
+.two{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:32px}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}}
+#list{background:var(--chip);border-radius:8px;max-height:440px;overflow:auto;margin-top:12px;position:relative}
+.ln{display:grid;grid-template-columns:30px 32px minmax(0,1fr);width:100%;min-height:28px;border:0;border-radius:0;background:none;padding:2px 8px 2px 0;text-align:left;font:14px/1.6 "B612 Mono",monospace;white-space:pre-wrap;align-items:center}
+.ln.pc{background:var(--gold);color:#1a1300}.ln .dot{width:12px;height:12px;border-radius:50%;margin:auto;border:1px solid var(--line)}
+.ln.bp .dot{background:var(--led);border-color:var(--led)}.ln span:nth-child(2){opacity:.7}
+#src{display:block;width:100%;height:440px;margin-top:12px;background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:16px;line-height:1.5;resize:vertical;white-space:pre;tab-size:4}
+#err{color:#ffd0cb;font-weight:700;margin-top:8px}
+#ram{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:2px;background:var(--chip);padding:8px;border-radius:8px;margin-top:12px}
+#ram i{aspect-ratio:1;border-radius:2px;background:#22345f;cursor:pointer}
+#ram i.p{outline:2px solid var(--gold);z-index:1}#ram i.w{outline:2px solid var(--led);z-index:1}#ram i.s{outline:2px solid #fff;z-index:2}
+</style>
+<section class="band" style="background:var(--deep)"><div class="in two">
+<div>
+<h2>Program</h2>
+<div class="row" style="margin-top:12px"><select id="pick" aria-label="Example program"></select><button id="edit">Edit code</button></div>
+<div id="list"></div>
+<textarea id="src" hidden spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Assembly code"></textarea>
+<p id="err" role="alert"></p>
+<p class="soft" id="hint">Tap a line to set a breakpoint. A run stops there.</p>
+</div>
+<div>
+<h2>Memory</h2>
+<div id="ram"></div>
+<p class="m" id="cell" style="margin-top:10px;min-height:48px"></p>
+<p class="soft">Each square is one byte; brighter means a larger number. Gold is the next instruction, red the last write. The bottom two rows are the screen, and the stack grows upward from just above them.</p>
+</div>
+</div></section>
+
+<style>
+.bits{display:grid;grid-template-columns:28px repeat(8,minmax(0,1fr)) 44px;gap:4px;align-items:center;margin-top:16px;max-width:620px}
+.bits button{padding:0;min-height:44px;background:var(--off);border-color:transparent;font-weight:700}
+.bits button.on{background:var(--led);color:#1d0300}
+.bits .c{text-align:center;font-size:14px;padding:6px 0;border-radius:4px;background:var(--deep)}.bits .c.on{background:var(--gold);color:#1a1300}
+.bits .cell{background:var(--chip)}.bits .cell[aria-pressed=true]{outline:3px solid var(--gold)}
+#fa{width:100%;max-width:620px;display:block;background:var(--deep);border-radius:10px;margin-top:12px}
+#fa text{fill:#fff;font:700 13px B612,sans-serif}
+</style>
+<section class="band"><div class="in two">
+<div>
+<h2>Gate bench</h2>
+<p style="margin-top:8px">Tap bits in A and B to flip them. Eight identical adder cells pass a carry from right to left, and that is all addition is.</p>
+<div class="bits" id="bits"></div>
+<p style="margin-top:14px;font-size:20px"><strong id="sum"></strong></p>
+<button id="last" style="margin-top:10px">Load the CPU's last sum</button>
+</div>
+<div>
+<h2 id="fat"></h2>
+<svg id="fa" viewBox="0 0 372 262" role="img" aria-label="Nine NAND gates forming one adder cell"></svg>
+<p class="soft" style="margin-top:10px">Lit wires carry a 1. A NAND gate outputs 0 only when both its inputs are 1. Pick another cell with the sum row.</p>
+</div>
+</div></section>
+
+<style>
+.ref{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:4px 32px;margin-top:14px}
+.ref div{display:grid;grid-template-columns:148px minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:7px 0;font-size:15px}.ref code{color:var(--gold)}
+</style>
+<section class="band" style="background:var(--deep)"><div class="in">
+<h2>Instruction set</h2>
+<p style="margin-top:8px;max-width:68ch">Registers are a, b, c and d. Every instruction is two bytes. Write numbers as 42, 0x2A or 0b101010, labels as <code>loop:</code>, data as <code>DB 1, 2</code>, and comments after a semicolon.</p>
+<div class="ref" id="ref"></div>
+</div></section>
+
+<script>
+{
+const $=i=>document.getElementById(i),hex=n=>n.toString(16).toUpperCase().padStart(2,'0'),R='abcd';
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/* ---- hardware: everything arithmetic is made of nand() ---- */
+let gates=0;
+const nand=(a,b)=>{gates++;return a&b?0:1};
+const not=a=>nand(a,a),and=(a,b)=>not(nand(a,b)),or=(a,b)=>nand(not(a),not(b));
+const xor=(a,b)=>{const n=nand(a,b);return nand(nand(a,n),nand(b,n))};
+function cell(a,b,c){const n1=nand(a,b),n2=nand(a,n1),n3=nand(b,n1),h=nand(n2,n3),n5=nand(h,c),n6=nand(h,n5),n7=nand(c,n5);return{a,b,c,n1,n2,n3,h,n5,n6,n7,s:nand(n6,n7),o:nand(n5,n1)}}
+function add(a,b,c=0){let v=0;const cells=[];for(let i=0;i<8;i++){const k=cell(a>>i&1,b>>i&1,c);cells.push(k);v|=k.s<<i;c=k.o}return{v,c,cells}}
+const each=(f,a,b)=>{let v=0;for(let i=0;i<8;i++)v|=f(a>>i&1,b>>i&1)<<i;return v};
+/* ---- instruction table: [mnemonic, operand shape] ---- */
+const OPS=[['HLT',''],['MOV','rn'],['MOV','rr'],['MOV','rm'],['MOV','ri'],['MOV','mr'],['MOV','ir'],['ADD','rr'],['ADD','rn'],['SUB','rr'],['SUB','rn'],['AND','rr'],['AND','rn'],['OR','rr'],['OR','rn'],['XOR','rr'],['XOR','rn'],['SHL','r'],['SHR','r'],['RCL','r'],['RCR','r'],['CMP','rr'],['CMP','rn'],['JMP','n'],['JZ','n'],['JNZ','n'],['JC','n'],['JNC','n'],['PUSH','r'],['POP','r'],['CALL','n'],['RET',''],['OUT','r']];
+const find=(m,s)=>OPS.findIndex(o=>o[0]===m&&o[1]===s);
+function assemble(text){
+  const lines=text.split('\n'),sym={},items=[],at=[];let pc=0;
+  const fail=(i,m)=>{throw{line:i,msg:'Line '+(i+1)+': '+m}};
+  lines.forEach((raw,i)=>{
+    let t=raw.replace(/;.*/,'').trim(),m;
+    const eq=t.match(/^([a-z_]\w*)\s*=\s*(.+)$/i);
+    const def=(n,v)=>{n=n.toLowerCase();if(R.includes(n)&&n.length===1)fail(i,'"'+n+'" is a register, so it can\'t be a name.');if(n in sym)fail(i,'"'+n+'" is already defined.');sym[n]=v};
+    if(eq){const v=num(eq[2].trim());if(v==null)fail(i,'expected a number after =.');def(eq[1],v);return}
+    while(m=t.match(/^([a-z_]\w*):\s*/i)){def(m[1],pc);t=t.slice(m[0].length)}
+    if(!t)return;
+    m=t.match(/^(\S+)\s*(.*)$/);const op=m[1].toUpperCase(),args=m[2]?m[2].split(',').map(x=>x.trim()):[];
+    at[i]=pc;items.push({i,op,args,pc});pc+=op==='DB'?args.length:2;
+    if(pc>224)fail(i,'program is too big. It must fit below the screen at 0xE0.');
+  });
+  function num(s){let v;if(/^0x[0-9a-f]+$/i.test(s)||/^0b[01]+$/i.test(s)||/^\d+$/.test(s))v=Number(s);else if(/^-\d+$/.test(s))v=Number(s)&255;else return null;return v>255||(+s<-128)?null:v}
+  const val=(s,i)=>{const v=num(s);if(v!=null)return v;if(s.toLowerCase() in sym)return sym[s.toLowerCase()];fail(i,/^-?\d|^0[xb]/i.test(s)?s+' does not fit in 8 bits.':'don\'t know what "'+s+'" is.')};
+  const mem=new Uint8Array(256),map={},isR=s=>/^[abcd]$/i.test(s),rn=s=>R.indexOf(s.toLowerCase());
+  for(const {i,op,args,pc} of items){
+    if(op==='DB'){args.forEach((a,k)=>mem[pc+k]=val(a,i));continue}
+    let sh='',v=[];
+    for(const a of args){const b=a.match(/^\[\s*(.+?)\s*\]$/);if(b){if(isR(b[1])){sh+='i';v.push(rn(b[1]))}else{sh+='m';v.push(val(b[1],i))}}else if(isR(a)){sh+='r';v.push(rn(a))}else{sh+='n';v.push(a===''?fail(i,'missing operand.'):val(a,i))}}
+    const k=find(op,sh);
+    if(k<0)fail(i,OPS.some(o=>o[0]===op)?op+' doesn\'t take those operands.':'"'+op+'" is not an instruction.');
+    const flip=sh==='mr'||sh==='ir',reg=flip?v[1]:sh[0]==='n'?0:v[0]||0,arg=flip?v[0]:sh==='n'?v[0]:v[1]||0;
+    mem[pc]=k<<2|reg;mem[pc+1]=arg;map[pc]=i;
+  }
+  return{mem,map,at,lines};
+}
+function dis(pc,mem){const o=OPS[mem[pc]>>2],r=R[mem[pc]&3],x=mem[pc+1&255];if(!o)return'??';
+  return(o[0]+' '+({'':'',rn:r+', '+x,rr:r+', '+R[x&3],rm:r+', ['+x+']',ri:r+', ['+R[x&3]+']',mr:'['+x+'], '+r,ir:'['+R[x&3]+'], '+r,r:r,n:''+x}[o[1]])).trim()}
+/* ---- the machine ---- */
+let prog,S,hist=[],bps=new Set(),running=false,sel=-1,lastSum=[0,0,0];
+const fresh=()=>({mem:prog.mem.slice(),r:[0,0,0,0],pc:0,sp:0xDF,z:0,c:0,out:[],n:0,g:0,w:-1,halt:false,msg:'Ready. This is the first instruction.'});
+function step(){
+  if(S.halt)return false;
+  hist.push({...S,mem:S.mem.slice(),r:S.r.slice(),out:S.out.slice()});if(hist.length>600)hist.shift();
+  const {mem,r}=S,pc=S.pc,o=OPS[mem[pc]>>2],d=mem[pc]&3,x=mem[pc+1&255],D=R[d],g0=gates;
+  S.w=-1;S.n++;
+  if(!o){S.halt=true;S.msg='Byte '+hex(mem[pc])+' is not an instruction, so the CPU stopped.';return false}
+  const [op,sh]=o,y=sh==='rr'||sh==='ri'||sh==='ir'?r[x&3]:x;let next=pc+2&255,m='';
+  const wr=(a,v)=>{mem[a]=v;S.w=a},jump=(t,why)=>{if(t)next=x;m=why+(t?', so it jumped to '+x+'.':', so it carried on.')};
+  switch(op){
+    case'HLT':S.halt=true;next=pc;m='Program finished.';break;
+    case'MOV':if(sh==='rm'||sh==='ri'){r[d]=mem[y];m='Read '+r[d]+' from address '+y+' into '+D+'.'}else if(sh==='mr'||sh==='ir'){wr(y,r[d]);m='Stored '+r[d]+' at address '+y+(y>=0xE0?', which is the screen.':'.')}else{r[d]=y;m=D+' is now '+y+'.'}break;
+    case'ADD':case'SUB':case'CMP':{const a=r[d],sub=op!=='ADD',b=sub?each(nand,y,y):y,q=add(a,b,+sub);lastSum=[a,b,+sub];S.c=sub?not(q.c):q.c;S.z=+(q.v===0);
+      if(op==='CMP')m='Compared '+a+' with '+y+': '+(S.z?'equal.':S.c?'smaller.':'larger.');else{r[d]=q.v;m=a+(sub?' − ':' + ')+y+' = '+q.v+(S.c?(sub?', with a borrow.':', with a carry out.'):'.')}break}
+    case'AND':case'OR':case'XOR':{const a=r[d];r[d]=each({AND:and,OR:or,XOR:xor}[op],a,y);S.z=+(r[d]===0);m=a+' '+op+' '+y+' = '+r[d]+'.';break}
+    case'SHL':case'RCL':{const a=r[d],ci=op==='RCL'?S.c:0;S.c=a>>7;r[d]=(a<<1|ci)&255;S.z=+(r[d]===0);m='Shifted '+D+' left: '+a+' became '+r[d]+'.';break}
+    case'SHR':case'RCR':{const a=r[d],ci=op==='RCR'?S.c:0;S.c=a&1;r[d]=a>>1|ci<<7;S.z=+(r[d]===0);m='Shifted '+D+' right: '+a+' became '+r[d]+'.';break}
+    case'JMP':next=x;m='Jumped to '+x+'.';break;
+    case'JZ':jump(S.z,'Zero flag is '+(S.z?'on':'off'));break;
+    case'JNZ':jump(!S.z,'Zero flag is '+(S.z?'on':'off'));break;
+    case'JC':jump(S.c,'Carry flag is '+(S.c?'on':'off'));break;
+    case'JNC':jump(!S.c,'Carry flag is '+(S.c?'on':'off'));break;
+    case'PUSH':wr(S.sp,r[d]);S.sp=S.sp-1&255;m='Pushed '+r[d]+' onto the stack.';break;
+    case'POP':S.sp=S.sp+1&255;r[d]=mem[S.sp];m='Popped '+r[d]+' into '+D+'.';break;
+    case'CALL':wr(S.sp,next);S.sp=S.sp-1&255;next=x;m='Called '+x+' and saved the way back.';break;
+    case'RET':S.sp=S.sp+1&255;next=mem[S.sp];m='Returned to '+next+'.';break;
+    case'OUT':S.out.push(r[d]);if(S.out.length>200)S.out.shift();m='Printed '+r[d]+'.';
+  }
+  S.pc=next;S.msg=m;S.g+=gates-g0;return!S.halt;
+}
+/* ---- views ---- */
+const ctx=$('scr').getContext('2d');
+const regRow=(n,id)=>`<div class="reg"><b>${n}</b><div class="leds" id="l${id}">${'<i></i>'.repeat(8)}</div><span class="m" id="v${id}"></span></div>`;
+$('regs').innerHTML=['A','B','C','D','PC','SP'].map((n,i)=>regRow(n,i)).join('')+'<p style="padding-top:8px" id="flags"></p>';
+$('ram').innerHTML=Array.from({length:256},(_,i)=>`<i data-a="${i}"></i>`).join('');
+const cells=[...$('ram').children];let shownLine=null;
+function draw(){
+  [...S.r,S.pc,S.sp].forEach((v,i)=>{$('v'+i).textContent=v;[...$('l'+i).children].forEach((e,k)=>e.className=v>>7-k&1?'on':'')});
+  $('flags').textContent='Zero '+(S.z?'on':'off')+', carry '+(S.c?'on':'off');
+  ctx.fillStyle='#0a1733';ctx.fillRect(0,0,16,16);ctx.fillStyle='#ff4b3e';
+  for(let y=0;y<16;y++)for(let x=0;x<16;x++)if(S.mem[0xE0+y*2+(x>>3)]>>7-(x&7)&1)ctx.fillRect(x,y,1,1);
+  $('ins').textContent=S.halt?'Halted':'Next: '+dis(S.pc,S.mem);$('why').textContent=S.msg;
+  $('tape').textContent=S.out.length?S.out.join('  '):'nothing printed yet';
+  $('cnt').textContent=S.n.toLocaleString()+' instructions run, '+S.g.toLocaleString()+' NAND gates evaluated';
+  cells.forEach((e,i)=>{const v=S.mem[i];e.style.background=v?`hsl(218 85% ${38+v/255*50}%)`:'';e.className=(i===S.pc||i===S.pc+1?'p ':'')+(i===S.w?'w ':'')+(i===sel?'s':'')});
+  $('cell').textContent=sel<0?'Tap a square to read it.':`Address ${sel} (0x${hex(sel)}) holds ${S.mem[sel]}, 0x${hex(S.mem[sel])}, ${S.mem[sel].toString(2).padStart(8,'0')}`;
+  $('run').textContent=running?'Pause':S.halt?'Run again':'Run';$('step').disabled=S.halt||running;$('back').disabled=!hist.length||running;
+  const L=prog.map[S.pc];
+  if(L!==shownLine){const l=$('list');l.querySelector('.pc')?.classList.remove('pc');const e=l.children[L];if(e){e.classList.add('pc');const t=e.offsetTop;if(t<l.scrollTop||t>l.scrollTop+l.clientHeight-40)l.scrollTop=t-l.clientHeight/3}shownLine=L}
+}
+function listing(){shownLine=null;$('list').innerHTML=prog.lines.map((t,i)=>`<button class="ln${bps.has(i)?' bp':''}" data-i="${i}"${prog.at[i]==null?' disabled style="opacity:1"':''}>${prog.at[i]==null?'<span></span>':'<span class="dot"></span>'}<span>${prog.at[i]??''}</span><span>${esc(t)||' '}</span></button>`).join('')}
+let src='',choice='tri';
+function load(text,go){
+  try{const p=assemble(text);prog=p}catch(e){if(!e.msg)throw e;$('err').textContent=e.msg;return false}
+  $('err').textContent='';src=text;hist=[];bps.clear();S=fresh();running=!!go;listing();draw();save();return true}
+let editing=false;
+function mode(on){editing=on;$('src').hidden=!on;$('list').hidden=on;$('hint').hidden=on;$('edit').textContent=on?'Load into memory':'Edit code';$('edit').className=on?'go':''}
+const EX={
+tri:['Fractal triangle',`; Each row is the row above
+; XORed with itself shifted right.
+      MOV a, 0x80    ; left half of the row
+      MOV b, 0       ; right half
+      MOV d, 0xE0    ; screen address
+row:  MOV [d], a
+      ADD d, 1
+      MOV [d], b
+      ADD d, 1
+      JC done        ; ran past 255: screen full
+      MOV c, a
+      SHR c
+      XOR a, c
+      MOV c, b
+      RCR c          ; pulls in the bit a lost
+      XOR b, c
+      JMP row
+done: HLT`],
+ball:['Bouncing ball',`; Variables live at the bottom, after the code.
+loop: MOV a, [x]
+      MOV b, [dx]
+      ADD a, b
+      MOV [x], a
+      JZ turnx
+      CMP a, 15
+      JNZ goy
+turnx: MOV c, 0
+      SUB c, b
+      MOV [dx], c
+goy:  MOV a, [y]
+      MOV b, [dy]
+      ADD a, b
+      MOV [y], a
+      JZ turny
+      CMP a, 15
+      JNZ draw
+turny: MOV c, 0
+      SUB c, b
+      MOV [dy], c
+draw: MOV d, [old]   ; erase the old ball
+      MOV c, 0
+      MOV [d], c
+      MOV d, [y]     ; two bytes per row
+      SHL d
+      ADD d, 0xE0
+      MOV a, [x]
+      CMP a, 8
+      JC left
+      SUB a, 8
+      ADD d, 1
+left: MOV b, 0x80
+sh:   CMP a, 0
+      JZ put
+      SHR b
+      SUB a, 1
+      JMP sh
+put:  MOV [d], b
+      MOV [old], d
+      JMP loop
+x:    DB 3
+y:    DB 9
+dx:   DB 1
+dy:   DB 1
+old:  DB 0xE0`],
+fib:['Fibonacci',`; Prints until the next number won't fit in 8 bits.
+      MOV a, 0
+      MOV b, 1
+loop: OUT a
+      MOV c, a
+      ADD c, b
+      JC end
+      MOV a, b
+      MOV b, c
+      JMP loop
+end:  OUT b
+      HLT`],
+prime:['Prime numbers',`; Finds primes below 60 by repeated subtraction.
+      MOV a, 2
+next: MOV b, 2
+test: CMP b, a
+      JZ prime       ; nothing divided it
+      MOV c, a
+mod:  SUB c, b
+      JZ skip        ; divides evenly
+      JNC mod
+      ADD b, 1
+      JMP test
+prime: OUT a
+skip: ADD a, 1
+      CMP a, 60
+      JNZ next
+      HLT`],
+mul:['Multiply 13 by 11',`; This CPU has no multiply, so shift and add.
+      MOV a, 13
+      MOV b, 11
+      CALL mul
+      OUT c
+      HLT
+mul:  MOV c, 0
+again: SHR b         ; low bit goes to carry
+      JNC even
+      ADD c, a
+even: SHL a
+      CMP b, 0
+      JNZ again
+      RET`],
+blank:['Blank program',`; Your code here
+      MOV a, 1
+      OUT a
+      HLT`]};
+$('pick').innerHTML=Object.entries(EX).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('')+'<option value="mine">My program</option>';
+$('ref').innerHTML=[['MOV a, 5','Set a register, or copy another one'],['MOV a, [x]','Read memory at x, or at a register'],['MOV [x], a','Write memory'],['ADD, SUB a, b','Arithmetic, sets zero and carry'],['AND, OR, XOR a, b','Bitwise logic, sets zero'],['SHL, SHR a','Shift; the lost bit goes to carry'],['RCL, RCR a','Shift, pulling the old carry in'],['CMP a, b','Subtract, but keep only the flags'],['JMP x','Jump always'],['JZ, JNZ x','Jump if zero is on, or off'],['JC, JNC x','Jump if carry is on, or off'],['PUSH, POP a','Save to or restore from the stack'],['CALL x, RET','Enter and leave a subroutine'],['OUT a','Print a number'],['HLT','Stop']].map(([a,b])=>`<div><code>${a}</code><span>${b}</span></div>`).join('');
+/* ---- running ---- */
+const rate=()=>Math.round(10**($('spd').value/10));
+const label=()=>$('spdl').textContent=rate().toLocaleString()+' steps/s';
+let t0=0,debt=0;
+function frame(t){const dt=Math.min(100,t-t0);t0=t;
+  if(running){debt+=dt*rate()/1000;let did=false;while(debt>=1&&running){debt--;did=true;if(!step())running=false;else if(bps.has(prog.map[S.pc])){running=false;S.msg+=' Stopped at a breakpoint.'}}if(did)draw()}
+  requestAnimationFrame(frame)}
+$('run').onclick=()=>{if(S.halt){hist=[];S=fresh()}running=!running;debt=running?1:0;draw()};
+$('step').onclick=()=>{step();draw()};
+$('back').onclick=()=>{S=hist.pop();draw()};
+$('reset').onclick=()=>{running=false;hist=[];S=fresh();draw()};
+$('spd').oninput=()=>{label();save()};
+$('ram').onclick=e=>{if(e.target.dataset.a){sel=+e.target.dataset.a;draw()}};
+$('list').onclick=e=>{const b=e.target.closest('.ln');if(!b||b.disabled)return;const i=+b.dataset.i;bps.has(i)?bps.delete(i):bps.add(i);b.classList.toggle('bp',bps.has(i))};
+$('pick').onchange=()=>{choice=$('pick').value;const t=choice==='mine'?mine||EX.blank[1]:EX[choice][1];mode(false);$('src').value=t;load(t,false);if(choice==='blank'||choice==='mine'&&!mine)$('edit').click()};
+$('edit').onclick=()=>{if(!editing){running=false;$('src').value=src;mode(true);draw();return}
+  const t=$('src').value;if(t!==src){mine=t;choice='mine';$('pick').value='mine'}if(load(t,false))mode(false)};
+$('src').oninput=()=>{mine=$('src').value;choice='mine';$('pick').value='mine';save()};
+/* ---- gate bench ---- */
+let A=90,B=54,C0=0,pick=1;
+function bench(){
+  const g=gates,q=add(A,B,C0);gates=g;const k=[7,6,5,4,3,2,1,0];
+  const btn=(n,v)=>`<b>${n}</b>`+k.map(i=>`<button class="${v>>i&1?'on':''}" data-r="${n}" data-i="${i}" aria-label="${n} bit ${i}">${v>>i&1}</button>`).join('')+`<span class="m">${v}</span>`;
+  const f=document.activeElement?.dataset,key=f?.r&&`[data-r="${f.r}"][data-i="${f.i}"]`;
+  $('bits').innerHTML='<span style="font-size:13px">In</span>'+k.map(i=>`<span class="c${q.cells[i].c?' on':''}">${q.cells[i].c}</span>`).join('')+'<span></span>'+btn('A',A)+btn('B',B)+'<b>=</b>'+k.map(i=>`<button class="${q.cells[i].s?'on':'cell'}" ${i===pick?'aria-pressed="true" style="outline:3px solid var(--gold)"':''} data-r="S" data-i="${i}" aria-label="Show adder cell ${i}">${q.cells[i].s}</button>`).join('')+`<span class="m">${q.v}</span>`;
+  if(key)$('bits').querySelector(key)?.focus();
+  $('sum').textContent=C0?`${A} + ${B} + 1 = ${q.v}${q.c?', carry out':''}. That is ${A} − ${255-B}.`:`${A} + ${B} = ${q.v}${q.c?', with a carry out (it overflowed 255)':''}`;
+  $('fat').textContent='Inside cell '+pick;
+  const c=q.cells[pick],W=[['a','16,44 108,44'],['a','40,44 40,84 58,84'],['b','16,136 108,136'],['b','40,136 40,96 58,96'],['n1','90,90 98,90 98,56 108,56'],['n1','98,90 98,124 108,124'],['n1','98,124 98,241 258,241'],['n2','140,50 149,50 149,84 158,84'],['n3','140,130 149,130 149,96 158,96'],['h','190,90 198,90 198,84 258,84'],['h','198,90 198,124 208,124'],['c','16,176 258,176'],['c','198,176 198,136 208,136'],['n5','240,130 248,130 248,96 258,96'],['n5','248,130 248,164 258,164'],['n5','248,164 248,229 258,229'],['n6','290,90 299,90 299,124 308,124'],['n7','290,170 299,170 299,136 308,136'],['s','340,130 358,130'],['o','290,235 358,235']];
+  const G=[[58,90,'n1'],[108,50,'n2'],[108,130,'n3'],[158,90,'h'],[208,130,'n5'],[258,90,'n6'],[258,170,'n7'],[308,130,'s'],[258,235,'o']];
+  const J=[[40,44,'a'],[40,136,'b'],[98,90,'n1'],[98,124,'n1'],[198,90,'h'],[198,176,'c'],[248,130,'n5'],[248,164,'n5']];
+  const col=n=>c[n]?'#ff4b3e':'#5f82d0';
+  $('fa').innerHTML=[...W].sort((x,y)=>c[x[0]]-c[y[0]]).map(([n,p])=>`<polyline points="${p}" fill="none" stroke="${col(n)}" stroke-width="${c[n]?3:2}"/>`).join('')+J.map(([x,y,n])=>`<circle cx="${x}" cy="${y}" r="3.5" fill="${col(n)}"/>`).join('')+G.map(([x,y,n])=>`<path d="M${x} ${y-12}h12a12 12 0 0 1 0 24h-12z" fill="#0a1733" stroke="#e8c878" stroke-width="2"/><circle cx="${x+28}" cy="${y}" r="4" fill="${col(n)}" stroke="#e8c878" stroke-width="1.5"/>`).join('')+`<text x="10" y="34">A = ${c.a}</text><text x="10" y="156">B = ${c.b}</text><text x="10" y="196">Carry in = ${c.c}</text><text x="362" y="116" text-anchor="end">Sum = ${c.s}</text><text x="362" y="222" text-anchor="end">Carry = ${c.o}</text>`;
+}
+$('bits').onclick=e=>{const d=e.target.dataset;if(!d.r)return;const i=+d.i;if(d.r==='A')A^=1<<i;else if(d.r==='B')B^=1<<i;else pick=i;bench()};
+$('last').onclick=()=>{[A,B,C0]=lastSum;bench()};
+/* ---- remembered between visits on this device ---- */
+let mine='';
+function save(){try{localStorage.setItem('nand8',JSON.stringify({mine,choice,spd:$('spd').value}))}catch{}}
+function start(h){
+  let m={};try{m=JSON.parse(localStorage.getItem('nand8'))||{}}catch{}
+  mine=m.mine||'';if(m.spd)$('spd').value=m.spd;choice=EX[m.choice]||(m.choice==='mine'&&mine)?m.choice:'tri';
+  label();$('pick').value=choice;const t=choice==='mine'?mine:EX[choice][1];
+  if(!load(t,choice==='tri')){const e=$('err').textContent;load(EX.blank[1],false);$('src').value=t;choice='mine';mode(true);$('err').textContent=e;save()}
+  if(h?.editing&&h.text){$('src').value=h.text;mode(true)}
+  if(running&&matchMedia('(prefers-reduced-motion:reduce)').matches){while(step());running=false;draw()}
+  if(h?.b){[A,B,C0,pick]=h.b}bench();requestAnimationFrame(t=>{t0=t;frame(t)});
+}
+const hot=window.claude?.hot;
+hot?.snapshot?.(()=>({editing,text:$('src').value,b:[A,B,C0,pick]}));
+hot?.ready?hot.ready(start):start(hot?.data??{});
+}
+</script>
+<script>
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
